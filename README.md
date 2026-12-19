@@ -240,7 +240,7 @@ A **block** is one post. Think of it as an envelope. The actual message (the raw
 | `title` | The subject line | Yes |
 | `content` | The CID of the post's text | Yes |
 | `parents` | The CIDs of the posts this one replies to (see Lesson 6) | Only in replies |
-| `quotes` | The CIDs of posts being quoted, just for display | No |
+| `root` | The CID of the first post in this post's thread (see Lesson 6) | Only in replies |
 | `prev` | The CID of your previous post | Every post except your first |
 | `time` | When you posted | Yes |
 | `pubkey` | Your public key | Yes |
@@ -306,7 +306,12 @@ Your head changes every time you post, so its CID would keep changing. Your key 
 
 A **thread** is a conversation. It starts with a **root**, which is a post with no `parents`. The root's CID becomes the thread's ID.
 
-Every reply lists its **parents**, the posts it's replying to. Here's how a thread grows.
+Every reply holds two kinds of links:
+
+- Its **parents**: the posts it's replying to.
+- Its **root**: the first post of its thread, in a field called `root`.
+
+Here's how a thread grows.
 
 **Step 1.** Jesse starts a thread. Ava and Ben reply at the same moment, so neither of them saw the other's reply.
 
@@ -335,23 +340,33 @@ flowchart BT
     B -- parent --> R
     C -- parent --> A
     C -- parent --> B
+    C -. root .-> R
     classDef tip fill:#ffe08a,stroke:#b8860b,color:#000
     class C tip
 ```
 
 The two branches have **merged** back into one. That's how threads keep joining back together, a lot like branches merging in git.
 
+The dotted arrow is Cleo's `root` field, a shortcut straight back to the start of the thread. Ava and Ben have one too, but theirs points to the same post as their parent arrow, so it isn't drawn.
+
 A few more rules:
 
 - **Tips depend on who's looking.** Each reader works out the tips from the posts *they* can see. If you've hidden a post, it will never be chosen as a parent of your reply.
 - **Threads read like a forum.** `parents` records what the author had *seen*, not who they were answering. So apps show a thread as one stream, in date order.
-- **Quotes are for show.** To answer one particular post, put it in `quotes`, and apps can display it like a quoted email. Quotes can point anywhere, even into other threads, and they never change which thread a post belongs to.
-- **There's only one root.** A post can't belong to two threads. If its parents lead back to two different roots, the post is invalid.
+- **The root holds a thread together.** Every reply names the root, so an app can gather a whole thread just by finding the posts with the same `root`. It doesn't have to follow `parents` back one step at a time, so the thread holds together even after its oldest posts have been cleared out (see Lesson 8).
+- **There's only one root.** A post can't belong to two threads. A reply's `root` must match its parents' `root`. If a parent *is* the root, the reply's `root` is that parent.
 
 <details>
 <summary><b>Quick check:</b> A thread has 3 tips, and you reply. How many parents should your reply list?</summary>
 
 All 3, because a reply lists every tip its author has seen. Your reply merges them into a single tip.
+
+</details>
+
+<details>
+<summary><b>Quick check:</b> Cleo's parents are Ava's and Ben's replies. What goes in Cleo's <code>root</code> field?</summary>
+
+The CID of Jesse's first post. Ava's and Ben's parent *is* the root, so their `root` is Jesse's post, and Cleo's `root` has to match theirs.
 
 </details>
 
@@ -365,7 +380,7 @@ On Apollo, files come from strangers, so apps check every file before trusting i
 2. **A real signature.** The `sig` checks out against the `pubkey`.
 3. **Matching fingerprints.** A file's SHA3-512 hash equals the CID that pointed to it. A file that can't be found is *missing*, not *invalid*, because another computer might have it.
 4. **No posts from the future.** `time` is a whole number of seconds. Something dated later than right now isn't rejected. Instead, the app sets it aside and checks it again later. A future-dated head can't replace your current head until its time arrives.
-5. **One root per thread.** See Lesson 6.
+5. **One root per thread.** A reply's `root` matches its parents' `root`, or is the parent itself if that parent is the root. See Lesson 6.
 6. **Required fields are there.** Heads need `time`, `pubkey` and `sig`. Blocks need `title`, `content`, `time`, `pubkey` and `sig`. Every time in a follows list is a whole number. Everything else is optional.
 7. **Not too big.** No file is over 524,288 bytes.
 8. **Not empty.** Raw content is at least 1 byte.
@@ -385,7 +400,7 @@ Computers run out of space. When a node needs room, it deletes the posts that **
 
 - **Reading keeps a post alive. Links don't.** If lots of posts point to one post but nobody ever opens it, it still gets cleared out eventually.
 - **Each computer decides for itself.** A post survives on the network as long as *any* computer still has a copy. If you need an old post, you can fetch it again from a computer that still has it. Once nobody keeps it, it's gone for good.
-- **Old history fades.** Very old posts in someone's chain, or the first posts in a long thread, can disappear. Apps can only check the parts they can still find.
+- **Old history fades.** Very old posts in someone's chain, or the first posts in a long thread, can disappear. Apps can only check the parts they can still find. Threads still hang together, though, because every reply names its root (see Lesson 6).
 - **Heads stick around.** This clearing-out only happens to posts. A head stays until you unfollow that person, and your own head always stays.
 
 > [!WARNING]
@@ -567,6 +582,7 @@ Now that you know how Apollo works, here's what its design gets you, and which l
 | **It's simple enough to understand.** Backing up your data is just copying a folder. | There's no database, just files in folders, and each file's name tells you where it lives. | Lesson 9 |
 | **Identical files are stored once.** | The same bytes always get the same CID, so a picture posted by a thousand people has one name, and each computer stores it only once. | Lesson 2 |
 | **Conversations don't split apart forever.** | Each reply lists every tip its author has seen, so branches keep merging back together. | Lesson 6 |
+| **Threads hold together even when old posts are gone.** | Every reply names its thread's root, so apps can gather a thread from that one field. | Lessons 6 and 8 |
 
 <details>
 <summary><b>Quick check:</b> A stranger's computer sends you a post. Why don't you need to trust the stranger?</summary>
@@ -706,7 +722,7 @@ So that if the computer crashes in between, the filter only ends up with an extr
 <details>
 <summary><b>10.</b> Name two benefits of a network like Apollo.</summary>
 
-Any two of these: you choose what you read, no company can switch it off, you can check files from strangers, nobody can fake your posts, your identity belongs to you, anyone can build an app, it works without the internet, it's just files in folders, identical files are stored once, and threads keep merging back together.
+Any two of these: you choose what you read, no company can switch it off, you can check files from strangers, nobody can fake your posts, your identity belongs to you, anyone can build an app, it works without the internet, it's just files in folders, identical files are stored once, threads keep merging back together, and threads hold together even when old posts are gone.
 
 </details>
 
@@ -743,7 +759,7 @@ Any two of these: you choose what you read, no company can switch it off, you ca
 | Private key | Your secret stamp, used to sign things. Never share it |
 | Public key | Your identity on Apollo: 64 hex characters. Share it freely |
 | Raw content | Plain bytes, like the text of a post or an avatar picture |
-| Root | The first post in a thread. It has no parents |
+| Root | The first post in a thread. It has no parents, and every reply names it in its `root` field |
 | Signature | Proof that you made something and that nobody changed it |
 | Tip | A post in a thread that nobody has replied to yet |
 | Unix time | The number of seconds since 1 January 1970 |
