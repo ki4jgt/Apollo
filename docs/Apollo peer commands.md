@@ -66,3 +66,21 @@ Peers are not trusted. The node that asked checks everything before keeping it.
 4. **Missing items:** `HAVE 00000` only means this peer doesn’t have the item. Ask another peer.
 
 Everything else about validity, such as JCS form, required fields and future-dated times, follows the Apollo format spec.
+
+## Broadcast links
+
+Over a direct connection, messages are sent exactly as above. Over a broadcast link, where every node in range hears every message, each message is addressed.
+
+- **Node IDs:** each node picks a random single character from `0`–`9` and `A`–`Z`.
+- **Everyone:** `*` is reserved and means every node. It is only ever a recipient.
+- **Prefix:** every message starts with the recipient’s ID, then the sender’s ID, then a space. The rest of the message, including any data after a `HAVE` line, is unchanged.
+- **Filtering:** a node ignores any message whose recipient is neither its own ID nor `*`.
+- **Requests to everyone:** a node that doesn’t have the item stays silent instead of answering HAVE 00000. To get an item from the network, send FIND to \* first, then PULL from one node that answered.
+
+```
+*A FIND B 6C4C345CE617…E5B828C0    A asks every node
+AK HAVE 0000E                      K tells A it has it
+KA PULL B 6C4C345CE617…E5B828C0    A asks K for it
+AK HAVE 0000E                      K sends it to A
+Hello, Apollo.
+```

@@ -60,6 +60,7 @@ A head is an identity’s current signed state. Each head is its own file, named
   "name": "Jesse",
   "avatar": "<CID of raw content>",
   "latest": "<CID of newest block>",
+  "outbox": "<CID of newest message>",
   "follows": "<CID of follows list>",
   "time": 1797532080,
   "pubkey": "<64 hex>",
@@ -73,6 +74,7 @@ A head is an identity’s current signed state. Each head is its own file, named
 | `avatar` | CID | Raw content shown as the avatar |
 | `latest` | CID | The author’s newest block |
 | `follows` | CID | The author’s public follows list |
+| `outbox` | CID | The author’s newest message |
 | `time` | integer | Seconds since epoch when the head was signed |
 | `pubkey` | hex | The author’s public key |
 | `sig` | hex | Signature over the head without `sig` |
@@ -105,8 +107,8 @@ A block is one post. Its `prev` link chains it to the author’s earlier posts, 
 ```json
 {
   "title": "Re: Pond stocking",
+  "root": "<CID of the thread's root>",
   "parents": ["<CID>"],
-  "quotes": ["<CID>"],
   "content": "<CID of raw content>",
   "prev": "<CID of author's previous block>",
   "time": 1797532080,
@@ -119,7 +121,7 @@ A block is one post. Its `prev` link chains it to the author’s earlier posts, 
 | --- | --- | --- |
 | `title` | string | Subject line |
 | `parents` | array of CIDs | The thread tips this post replies to; omitted for a new thread |
-| `quotes` | array of CIDs | Blocks this post answers or quotes, for display only; omitted when unused |
+| `root` | CID | The root block of this post’s thread; omitted in a root |
 | `content` | CID | Raw content of the post body |
 | `prev` | CID | The author’s previous block; omitted in their first block |
 | `time` | integer | Seconds since epoch, as stated by the author |
@@ -130,10 +132,54 @@ A block is one post. Its `prev` link chains it to the author’s earlier posts, 
 
 A thread is every block that leads back, through `parents`, to one root, and the root’s CID is the thread’s ID. A root is a block with no `parents`.
 
+Every reply names its thread’s root in `root`. A reader can group a thread’s blocks by that one field, without walking back through `parents`, even after old ancestors have been dropped.
+
 - **Tips:** a tip is a block in the thread that no known block lists as a parent. Each reader computes tips from the blocks they can see, so blocks a reader has hidden are never chosen as parents.
 - **Merging:** a reply lists every tip its author has seen. Two replies posted at the same time create two tips, and the next reply that sees both merges them, so threads keep converging.
 - **Reading:** because `parents` records what the author had seen, not which post they answer, a thread reads as one dated stream, as on a forum.
-- **Quotes:** `quotes` names the specific posts being answered, for email-style display. It may point to blocks in any thread and has no effect on thread membership or tips.
+
+## Messages
+
+A message is a private note from one identity to another. Every message belongs to one shared outbox thread with a single virtual root, so Apollo’s thread rules for blocks don’t apply to it.
+
+```json
+{
+  "recipient": "<64 hex>",
+  "sender": "<64 hex>",
+  "prev": "<CID of the sender's previous message>",
+  "parents": ["<CID>"],
+  "content": "<CID of the encrypted blob>",
+  "time": 1797532080,
+  "signature": "<128 hex>"
+}
+```
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `recipient` | hex | The recipient’s public key |
+| `sender` | hex | The sender’s public key |
+| `prev` | CID | The sender’s previous message; omitted in their first |
+| `parents` | array of CIDs | Outbox tips merged from the people the sender follows; omitted when there are none |
+| `content` | CID | Raw content of the message, which should be encrypted for the recipient |
+| `time` | integer | Seconds since epoch, as stated by the sender |
+| `signature` | hex | Signature by `sender` over the message without `signature` |
+
+### Writing a message
+
+1. Set `prev` to your own newest message.
+2. Collect the newest message of each person you follow, from the `outbox` in their head.
+3. Drop any of those already listed in the `parents` or `prev` of a message you hold. Someone else has merged it.
+4. Put the rest in `parents`, then publish a new head with `outbox` pointing to the new message.
+
+### Reading messages
+
+1. Pull the head of each person you follow and read their `outbox`.
+2. From a friend’s message, follow both `prev` and `parents`. Their `parents` are the people they follow.
+3. From a friend of a friend’s message, follow `prev` only. Its `parents` are three hops away.
+4. Stop at any message you already hold.
+5. Keep the messages whose `recipient` is your key.
+
+A message reaches you only if you follow its sender, or follow someone who does.
 
 ## Retention
 
@@ -149,11 +195,11 @@ Each node drops blocks by time of last access, as its free storage requires. Las
 A reader rejects any object that breaks one of these rules.
 
 1. JSON objects are in JCS form, and every CID, key and signature is uppercase hex of the correct length.
-2. `sig` verifies against `pubkey` over the object without `sig`.
+2. `sig` verifies against `pubkey` over the object without `sig`. In a message, `signature` verifies against `sender` the same way.
 3. A CID that resolves must resolve to bytes whose SHA3-512 equals it. A CID that can’t be fetched is missing, not invalid.
 4. `time` is an integer number of seconds. An object dated later than the reader’s current time is not yet valid: the reader sets it aside and checks it again later, instead of rejecting it. A future-dated head does not replace the current head until its time arrives.
-5. A thread can’t have two roots. A block whose `parents` lead back to more than one root is invalid.
-6. Required fields are present. Heads: time, pubkey and sig. Blocks: title, content, time, pubkey and sig. Every follows-list value is an integer time. Every other field is optional.
+5. A thread has one root. A reply’s `root` is the same as its parents’ `root`, or is the parent itself when that parent is the root.
+6. Required fields are present. Heads: time, pubkey and sig. Blocks: title, content, time, pubkey and sig. Messages: recipient, sender, content, time and signature. Every follows-list value is an integer time. Every other field is optional.
 7. No object is larger than 524,288 bytes.
 8. Raw content is at least 1 byte. A block whose content is empty is invalid.
 
@@ -161,3 +207,5 @@ A reader rejects any object that breaks one of these rules.
 
 - **Time is self-reported.** An author can backdate a post. `prev` orders an author’s own posts and `parents` orders a reply after what it answers, so readers can treat a reply dated before its parent as suspect.
 - **Links point only backward.** A reply knows its parent, but a parent never knows its replies. A reader sees only the replies whose authors they can reach through follows lists.
+- **Message metadata is public.** Anyone who pulls a message can read its recipient, sender and time. Only the content is hidden, and only if it was encrypted.
+- **Messages wait on friends.** A friend of a friend’s message appears only after a mutual friend posts a message that merges it.
